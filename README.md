@@ -186,3 +186,10 @@ This uses `navigator.share` (the iOS share sheet) and falls back to the clipboar
 - The Progress tab, Send to Coach, and the day-file weight line use the newest of those Garmin weights and any manual entries on the phone. A same-day manual log overrides Garmin for that date; otherwise Garmin fills in. Manual entry stays as a fallback when Garmin hasn't arrived.
 - The 7-day average uses the stored `avg7` when present, otherwise the average of merged weigh-ins in the last 7 days.
 - The public demo `coach.json` is unchanged (no `weights`). Refresh the private array with `tools/sync_weights.py`.
+
+## v1.6.3: Home Gym
+
+- The Workout tab gym card is a three-way selector: **Full Gym** (JCC), **CrossFit gym** (no cables), and **Home Gym**. The Full Gym and CrossFit options are the same ones introduced in v1.2; Home Gym is new. The choice is still `S.settings.gym` (`std` | `crossfit` | `home`), persisted on the phone.
+- When Home Gym is on, the A/B/C day strip is replaced by the home workouts from the private coach feed. Extra stays available. Sessions record `gym: "home"`, and Send to Coach / History add `· home gym`. Home days are off-rotation, so finishing one does not move the next A/B/C day.
+- Private `coach.json` may include `homeGym`: `{ "note": "...", "workouts": [ { "day": "H1", "name", "short", "focus", "totalMin", "desc", "note", "shortOnTime", "blocks" } ] }`. An array at `homeWorkouts` also works. Workout cards log like any other session (sets, Finish, Send to Coach). A slot may set `load` for a prescribed weight, which beats the gym coach target for that lift id.
+- The public demo `coach.json` is unchanged (no home workouts). Week/deload set caps and amber last-set drops are not applied to home workouts.

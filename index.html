@@ -93,6 +93,12 @@ h2{font-size:20px;margin:0;font-weight:700;letter-spacing:-.01em}
 .rec.cf:before{background:var(--blue)}
 .rec.cf{background:linear-gradient(90deg,rgba(100,210,255,.11),var(--card) 60%)}
 .rec.gym{padding:10px 14px}
+.rec.home:before{background:var(--blue)}
+.gymseg{width:100%}
+.gymseg button{flex:1;min-width:0;padding:6px 4px}
+.gymseg button .d{font-size:12.5px;font-weight:800;line-height:1.15}
+.seg.wrap{flex-wrap:wrap}
+.seg.wrap button{flex:1 1 22%;min-width:22%}
 .dot.cf{background:var(--blue);box-shadow:0 0 10px var(--blue)}
 .btn.cfb{background:var(--blue);color:#00202c}
 .nmw{position:relative}
@@ -351,7 +357,7 @@ const COACH_DATA_FALLBACK = {
 /* ============================ storage ============================ */
 const LS_KEY = "mikecoach";
 const SCHEMA = 2;
-const APP_VERSION = "1.6.2";
+const APP_VERSION = "1.6.3";
 
 function seedState() {
   return {
@@ -367,7 +373,7 @@ function seedState() {
     ],
     meals: [],
     bodyweight: [],
-    settings: { bar: 45, sound: true, gym: "std" },
+    settings: { bar: 45, sound: true, gym: "std" },  // std | crossfit | home
     units: {},          // per-exercise weight unit preference: { farmer_carry: "kg" }
     fixes: {},          // coach.json corrections / foodAdds already applied: { <id>: isoTime }
     customEx: {},       // v1.6 exercises he created in the Add-exercise picker: { cx_<slug>: { name, type, created } }
@@ -436,6 +442,7 @@ function setCoach(j, src) {
   if (!j || typeof j !== "object") return;
   const changed = JSON.stringify(j) !== JSON.stringify(COACH) || S.coachSrc !== src;
   COACH = j; S.coachCache = j; S.coachSrc = src; applyProfile(); applyCorrections(); applyFoodAdds(); save();
+  if (changed) clearExCache();
   if (changed && !document.querySelector(".sheet.on")) render();
 }
 function loadCoach() {
@@ -561,7 +568,14 @@ function capRpe(rpe, capv) {
   return hi > capv ? String(capv) : rpe;
 }
 let _allEx = null;
-function allExercises() { if (_allEx) return _allEx; const out = []; for (const d of Object.keys(PROGRAM.days)) for (const b of PROGRAM.days[d].blocks) if (b.kind !== "warmup") for (const e of b.items) out.push(Object.assign({ day: d }, e)); return (_allEx = out); }
+function allExercises() {
+  if (_allEx) return _allEx;
+  const out = [];
+  for (const d of Object.keys(PROGRAM.days)) for (const b of PROGRAM.days[d].blocks) if (b.kind !== "warmup") for (const e of b.items) if (e && typeof e === "object") out.push(Object.assign({ day: d }, e));
+  for (const w of homeWorkoutList()) for (const b of w.blocks || []) if (b.kind !== "warmup") for (const e of b.items || []) if (e && typeof e === "object") out.push(Object.assign({ day: w.day || w.id }, e));
+  return (_allEx = out);
+}
+function clearExCache() { _allEx = null; for (const k of Object.keys(_exCache)) delete _exCache[k]; }
 function slotById(id) { return allExercises().find(e => e.id === id); }
 const VKEYS = ["name", "unit", "inc", "incKg", "kgDefault", "bar", "warmup", "machine", "cues", "e1rm", "repUnit", "repStep", "repNote", "alt"];
 /* Resolve slot + variant id -> the exercise actually done. Slot keeps code/sets/rest (and rpe unless the variant sets one). */
@@ -600,7 +614,18 @@ function exById(id) {
 }
 /* Program lifts + every alt (for Progress charts / PR board) */
 function knownExercises() { const ids = allExercises().map(e => e.id).concat(Object.keys(PROGRAM.alts || {})); for (const s of S.sessions) for (const e of s.exercises || []) ids.push(e.id); return [...new Set(ids)].map(exById).filter(Boolean); }
-function gymMode() { return S.settings.gym === "crossfit" ? "crossfit" : "std"; }
+function gymMode() { const g = S.settings.gym; return g === "crossfit" || g === "home" ? g : "std"; }
+function gymTag(g, fancy) { if (g === "crossfit") return fancy ? " · CrossFit gym" : " · crossfit gym"; if (g === "home") return fancy ? " · Home gym" : " · home gym"; return ""; }
+/* v1.6.3 Home Gym: private coach.json homeGym.workouts (or homeWorkouts) are off-rotation days (H1…). */
+function homeWorkoutList() {
+  const g = COACH && COACH.homeGym;
+  if (g && Array.isArray(g.workouts)) return g.workouts.filter(Boolean);
+  if (COACH && Array.isArray(COACH.homeWorkouts)) return COACH.homeWorkouts.filter(Boolean);
+  return Array.isArray(PROGRAM.homeWorkouts) ? PROGRAM.homeWorkouts.filter(Boolean) : [];
+}
+function homeWorkout(day) { return homeWorkoutList().find(w => w && (w.day === day || w.id === day)) || null; }
+function isHomeDay(day) { return !!day && day !== "X" && !!homeWorkout(day); }
+function homeGymNote() { return (COACH && COACH.homeGym && COACH.homeGym.note) || ""; }
 /* v1.6.1 coach.json plan overrides
    planDays: an array of { day, date? | from?/until?, name?, focus?, desc?, shortOnTime?, note?, totalMin?,
      blocks?, warmup?, addBlocks?, slotNotes?, defaultSwaps? }
@@ -681,6 +706,21 @@ function applyDayPatch(base, patch) {
   return day;
 }
 function dayDef(day, date) {
+  const hw = homeWorkout(day);
+  if (hw) {
+    return {
+      name: hw.name || day,
+      focus: hw.focus || "Home gym",
+      totalMin: hw.totalMin != null ? hw.totalMin : 0,
+      desc: hw.desc || "",
+      shortOnTime: hw.shortOnTime || "",
+      note: hw.note || "",
+      defaultSwaps: hw.defaultSwaps,
+      blocks: hw.blocks || [],
+      short: hw.short,
+      home: true
+    };
+  }
   const base = PROGRAM.days[day] || { name: "Day " + day, focus: "", totalMin: 0, desc: "", blocks: [] };
   const o = overrideFor(day, date || today());
   if (!o) return base;
@@ -720,21 +760,23 @@ function dayMode(day) {
 function planDay(day, date) {
   const D = dayDef(day, date || today());
   const wk = weekInfo(date || today());
-  const amber = dayMode(day) === "amber";
+  const home = isHomeDay(day) || !!(D && D.home);
+  const amber = !home && dayMode(day) === "amber";
   const dr = S.drafts[day]; const used = new Set();
   const addIds = addedIds(dr), reserved = new Set(addIds);
   const blocks = (D.blocks || []).map(b => {
     if (b.kind === "warmup") return Object.assign({}, b);
     let before = 0, after = 0;
-    const items = b.items.map(slot => {
+    const items = (b.items || []).map(slot => {
+      if (typeof slot === "string") return slot;
       let ex = mergeVariant(slot, choiceFor(slot, dr, day, date || today()));
       if (used.has(ex.id) || (reserved.has(ex.id) && ex.id !== slot.id)) ex = mergeVariant(slot, slot.id);   // never the same lift twice in one day (added lifts keep their id)
       used.add(ex.id);
       let sets = ex.sets, rpe = ex.rpe;
-      if (wk.sets) sets = Math.min(sets, wk.sets);
-      if (wk.rpe && /^\d/.test(String(rpe))) rpe = wk.rpe;
-      if (wk.rpeCap) rpe = capRpe(rpe, wk.rpeCap);
-      if (wk.rpeMin && /^\d/.test(String(rpe))) { const hi = s => parseFloat(String(s).split("-").pop()); if (hi(rpe) < hi(wk.rpeMin)) rpe = wk.rpeMin; }
+      if (!home && wk.sets) sets = Math.min(sets, wk.sets);
+      if (!home && wk.rpe && /^\d/.test(String(rpe))) rpe = wk.rpe;
+      if (!home && wk.rpeCap) rpe = capRpe(rpe, wk.rpeCap);
+      if (!home && wk.rpeMin && /^\d/.test(String(rpe))) { const hi = s => parseFloat(String(s).split("-").pop()); if (hi(rpe) < hi(wk.rpeMin)) rpe = wk.rpeMin; }
       if (amber) { sets = Math.max(1, sets - 1); rpe = capRpe(rpe, 7); }
       before += ex.sets; after += sets;
       return Object.assign({}, ex, { sets, rpe, baseSets: ex.sets });
@@ -774,7 +816,7 @@ function e1rm(w, r) { w = +w; r = +r; if (!w || !r) return 0; return r === 1 ? w
 function unitLabel(ex, kg) { const u = kg ? "kg" : "lb"; return !ex ? u : ex.unit === "time" ? "min" : ex.unit === "lb/hand" ? u + "/hand" : ex.unit === "assist" ? "lb assist" : ex.unit === "band" ? "lb band" : u; }
 /* reps-column label: reps, metres, seconds, calories, rounds */
 function repLabel(ex, upper) { const m = { m: "Metres", s: "Seconds", cal: "Calories", rnds: "Rounds" }; const l = (ex && m[ex.repUnit]) || (ex && ex.repUnit ? cap(ex.repUnit) : "Reps"); return upper ? l.toUpperCase() : l; }
-function dayName(k) { return k === "X" ? "Extra" : "Day " + k; }
+function dayName(k) { if (k === "X") return "Extra"; const hw = homeWorkout(k); return hw ? (hw.name || k) : "Day " + k; }
 function repsTxt(ex, n) { return n + (ex.repUnit ? " " + ex.repUnit : ""); }
 function setsLine(sets, ex) {
   if (!sets.length) return "";
@@ -791,6 +833,13 @@ function progression(ex, wk) {
   const lastInfo = last ? { date: last.date, sets: doneSets(last.ex) } : null;
   const ct = COACH && COACH.targets && COACH.targets[ex.id];
   const base = n => Array.from({ length: ex.sets }, () => n);
+  // A prescribed load on the slot (home workouts) beats the gym coach target for this same lift id.
+  if (ex.load != null) {
+    const reps = Array.from({ length: ex.sets }, () => ex.reps);
+    const pr0 = { w: ex.load, kg: ex.loadKg != null ? ex.loadKg : null, reps, badge: ex.loadBadge || "Plan", tone: "acc", why: ex.loadWhy || ex.note || "Prescribed load for this workout.", last: lastInfo };
+    if ((ex.bw || ex.unit === "time") && !pr0.w && !pr0.kg) { pr0.w = null; delete pr0.kg; }
+    return pr0;
+  }
   const pr = progressionCore(ex, wk, hist, last, lastInfo, ct, base);
   if ((ex.bw || ex.unit === "time") && !pr.w && !pr.kg) { pr.w = null; delete pr.kg; }   // bodyweight: leave weight blank instead of 0
   // swapped lift with no log of its own: point at the slot's last log so he can pick a weight
@@ -1147,27 +1196,54 @@ function recoveryBanner(day) {
     ${r.note ? `<div class="small muted" style="margin-top:8px">${esc(r.note)}</div>` : ""}${body}</div>`;
 }
 function gymCard(day) {
-  const cf = gymMode() === "crossfit";
-  if (!cf) return `<div class="rec gym"><div class="row"><span class="dot"></span><span class="small grow" style="font-weight:700">Gym · full gym${prof().gym ? " (" + esc(prof().gym) + ")" : ""}</span><button class="chip" data-act="gym" data-v="crossfit">CrossFit gym</button></div></div>`;
-  const d = S.drafts[day]; let n = 0;
-  for (const b of planDay(day, d && d.date)) if (b.kind !== "warmup") for (const ex of b.items) if (ex.swapped && !(d && d.swap && d.swap[ex.slot])) n++;
-  return `<div class="rec cf"><div class="h"><span class="dot cf"></span><span>CrossFit gym · no machines</span><span class="tiny muted" style="margin-left:auto">${n} lift${n === 1 ? "" : "s"} swapped</span></div>
-    <div class="small" style="margin-top:8px">${esc(PROGRAM.gymRule)}</div>
-    <div class="btns"><button class="btn sm cfb" data-act="gym" data-v="crossfit">CrossFit gym ✓</button><button class="btn sm" data-act="gym" data-v="std">Full gym</button></div></div>`;
+  const g = gymMode();
+  const opts = [
+    ["std", "Full Gym", prof().gym || "JCC"],
+    ["crossfit", "CrossFit", "no cables"],
+    ["home", "Home Gym", "rower + KBs"]
+  ];
+  let extra = "";
+  if (g === "crossfit") {
+    const d = S.drafts[day]; let n = 0;
+    for (const b of planDay(day, d && d.date)) if (b.kind !== "warmup") for (const ex of b.items) if (ex.swapped && !(d && d.swap && d.swap[ex.slot])) n++;
+    extra = `<div class="small" style="margin-top:8px">${esc(PROGRAM.gymRule)}</div>
+      <div class="tiny muted" style="margin-top:4px">${n} lift${n === 1 ? "" : "s"} swapped</div>`;
+  } else if (g === "home") {
+    extra = `<div class="small" style="margin-top:8px">${esc(homeGymNote() || "Home workouts show up here when your coach publishes them.")}</div>`;
+  }
+  return `<div class="rec gym${g === "crossfit" ? " cf" : g === "home" ? " home" : ""}"><div class="seg sm gymseg" style="margin:0">${opts.map(([id, lab, sub]) => `<button class="${g === id ? "on" : ""}" data-act="gym" data-v="${id}"><span class="d">${esc(lab)}</span><span class="s">${esc(sub)}</span></button>`).join("")}</div>${extra}</div>`;
+}
+function workoutDaySeg(day, date, nd) {
+  const extra = `<button class="${day === "X" ? "on" : ""}" data-act="day" data-v="X"><span class="d">+</span><span class="s">Extra</span>${S.drafts.X && S.drafts.X.startedAt ? '<span class="next" style="background:var(--amber)">LIVE</span>' : ""}</button>`;
+  if (gymMode() === "home") {
+    const list = homeWorkoutList();
+    if (!list.length) return `<div class="seg">${extra}</div>`;
+    const btns = list.map(w => {
+      const k = w.day || w.id;
+      const live = S.drafts[k] && S.drafts[k].startedAt;
+      return `<button class="${k === day ? "on" : ""}" data-act="day" data-v="${k}"><span class="d">${esc(w.short || k)}</span><span class="s">${esc((w.focus || "").split(" / ")[0] || "")}</span>${live ? '<span class="next" style="background:var(--amber)">LIVE</span>' : ""}</button>`;
+    }).join("");
+    return `<div class="seg wrap">${btns}${extra}</div>`;
+  }
+  return `<div class="seg">${PROGRAM.rotation.map(k => `<button class="${k === day ? "on" : ""}" data-act="day" data-v="${k}"><span class="d">Day ${k}</span><span class="s">${esc((dayDef(k, date).focus || PROGRAM.days[k].focus).split(" / ")[0])}</span>${S.drafts[k] && S.drafts[k].startedAt ? '<span class="next" style="background:var(--amber)">LIVE</span>' : k === nd ? '<span class="next">NEXT</span>' : ""}</button>`).join("")}${extra}</div>`;
 }
 function viewWorkout() {
   const nd = nextDay();
-  if (!S.ui.day) S.ui.day = Object.keys(S.drafts).find(k => S.drafts[k] && S.drafts[k].startedAt) || nd;
+  const live = Object.keys(S.drafts).find(k => S.drafts[k] && S.drafts[k].startedAt);
+  if (!S.ui.day) S.ui.day = live || (gymMode() === "home" ? ((homeWorkoutList()[0] || {}).day || "X") : nd);
+  if (gymMode() === "home" && S.ui.day !== "X" && !isHomeDay(S.ui.day)) S.ui.day = (homeWorkoutList()[0] || {}).day || "X";
+  if (gymMode() !== "home" && isHomeDay(S.ui.day)) S.ui.day = nd;
   const day = S.ui.day; const d = getDraft(day); save();
   const D = dayDef(day, d.date);
   const wk = weekInfo(d.date); const blocks = planDay(day, d.date); const mode = dayMode(day);
   const cnt = draftCounts(day);
   const ring = `<div class="ring" title="Sets done">${ringSvg(cnt.total ? cnt.done / cnt.total : 0, 50, 5, "var(--acc)")}<div class="c"><b class="num" style="font-size:15px">${cnt.done}</b><span class="muted num" style="font-size:9.5px">/${cnt.total}</span></div></div>`;
-  let h = header(`${fmtDate(d.date)} · Week ${wk.n}${wk.preview ? " preview" : ""}`, esc(dayName(day)), ring);
+  const home = isHomeDay(day) || !!(D && D.home);
+  let h = header(home ? `${fmtDate(d.date)} · Home gym` : `${fmtDate(d.date)} · Week ${wk.n}${wk.preview ? " preview" : ""}`, esc(dayName(day)), ring);
   h += recoveryBanner(day);
   h += gymCard(day);
   if (COACH && COACH.message) h += `<div class="card coachmsg"><div class="avatar">C</div><div><div class="tiny muted" style="font-weight:800;letter-spacing:.07em">FROM COACH</div><div style="margin-top:2px;font-size:14.5px">${esc(COACH.message)}</div></div></div>`;
-  h += `<div class="seg">${PROGRAM.rotation.map(k => `<button class="${k === day ? "on" : ""}" data-act="day" data-v="${k}"><span class="d">Day ${k}</span><span class="s">${esc((dayDef(k, d.date).focus || PROGRAM.days[k].focus).split(" / ")[0])}</span>${S.drafts[k] && S.drafts[k].startedAt ? '<span class="next" style="background:var(--amber)">LIVE</span>' : k === nd ? '<span class="next">NEXT</span>' : ""}</button>`).join("")}<button class="${day === "X" ? "on" : ""}" data-act="day" data-v="X"><span class="d">+</span><span class="s">Extra</span>${S.drafts.X && S.drafts.X.startedAt ? '<span class="next" style="background:var(--amber)">LIVE</span>' : ""}</button></div>`;
+  h += workoutDaySeg(day, d.date, nd);
   if (day === "X") {
     const n = addedIds(d).length;
     h += `<div class="card"><div class="row"><h2 class="grow">${esc(D.name)}</h2><span class="pill acc">${n} exercise${n === 1 ? "" : "s"}</span></div>
@@ -1175,13 +1251,13 @@ function viewWorkout() {
   } else {
   const planMin = mode === "amber" ? blocks.reduce((a, b) => a + b.minutes, 0) : (D.totalMin || blocks.reduce((a, b) => a + b.minutes, 0));
   h += `<div class="card"><div class="row"><h2 class="grow">${esc(D.name)}</h2><span class="pill ${mode === "amber" ? "amber" : "acc"}">~${planMin} min</span></div>
-    <div class="small muted" style="margin-top:2px;font-weight:600">${esc(D.focus)} · ${esc(mode === "amber" ? "amber: RPE ≤7, last set dropped" : wk.label)}${gymMode() === "crossfit" ? ' · <span style="color:var(--blue)">CrossFit gym</span>' : ""}</div>
+    <div class="small muted" style="margin-top:2px;font-weight:600">${esc(D.focus)}${home ? "" : " · " + esc(mode === "amber" ? "amber: RPE ≤7, last set dropped" : wk.label)}${gymTag(gymMode(), true) ? ' · <span style="color:var(--blue)">' + esc(gymTag(gymMode(), true).replace(/^ · /, "")) + "</span>" : ""}</div>
     <div style="margin-top:8px;font-size:14px;color:#d2d2d7">${esc(D.desc)}</div>
-    <div class="small" style="margin-top:8px;color:var(--acc);font-weight:600">Week ${wk.n}: ${esc(wk.focus)}</div>
+    ${home ? "" : `<div class="small" style="margin-top:8px;color:var(--acc);font-weight:600">Week ${wk.n}: ${esc(wk.focus)}</div>`}
     ${D.note ? `<div class="callout"><span>⚠</span><span>${esc(D.note)}</span></div>` : ""}
-    <div class="callout"><span>⏱</span><span><b>Short on time?</b> ${esc(D.shortOnTime)}</span></div></div>`;
+    ${D.shortOnTime ? `<div class="callout"><span>⏱</span><span><b>Short on time?</b> ${esc(D.shortOnTime)}</span></div>` : ""}</div>`;
   }
-  if (!d.startedAt && day !== "X") h += `<button class="btn acc" style="margin-top:14px;min-height:56px;font-size:17px" data-act="start">${ICON.play} Start workout · ${PROGRAM.sessionCapMin} min cap</button>`;
+  if (!d.startedAt && day !== "X") h += `<button class="btn acc" style="margin-top:14px;min-height:56px;font-size:17px" data-act="start">${ICON.play} Start workout${home && D.totalMin ? " · ~" + D.totalMin + " min" : " · " + PROGRAM.sessionCapMin + " min cap"}</button>`;
   const nx = upNext(day);
   blocks.forEach((b, bi) => {
     const last = b.items[b.items.length - 1];
@@ -1393,7 +1469,7 @@ function finishSave(send) {
 
 /* ============================ Send to Coach ============================ */
 function workoutText(s) {
-  const L = [`${dayName(s.day)} · ${fmtDate(s.date)} · Wk ${s.week}${s.durationMin != null ? " · " + s.durationMin + " min" : ""}${s.mode === "amber" ? " · amber plan" : ""}${s.gym === "crossfit" ? " · crossfit gym" : ""}${s.rating && s.rating !== "unknown" ? " · " + s.rating : ""}`];
+  const L = [`${dayName(s.day)} · ${fmtDate(s.date)} · Wk ${s.week}${s.durationMin != null ? " · " + s.durationMin + " min" : ""}${s.mode === "amber" ? " · amber plan" : ""}${gymTag(s.gym)}${s.rating && s.rating !== "unknown" ? " · " + s.rating : ""}`];
   for (const e of s.exercises) {
     const ex = exById(e.id) || { unit: "lb" }; const ds = doneSets(e);
     if (!ds.length) continue;
@@ -2161,7 +2237,7 @@ function viewHistory() {
   if (!list.length) h += `<div class="card empty">${ICON.tabHist}No app sessions yet. Finish a workout and it lands here.<br><br>Day ${nextDay()} is up next.</div>`;
   for (const s of list) {
     const st = sessionStats(s);
-    h += `<button class="hs" style="width:100%;text-align:left;display:block" data-act="hist" data-id="${s.id}"><div class="hh"><div class="code" style="background:var(--acc);color:var(--acc-ink)">${s.day === "X" ? "+" : s.day}</div><div class="grow"><div style="font-weight:700;font-size:16px">${fmtDate(s.date)}</div><div class="small muted">${dayName(s.day)} · Week ${s.week}${s.mode === "amber" ? " · amber plan" : ""}${s.gym === "crossfit" ? " · CrossFit gym" : ""}</div></div>${s.prs ? `<span class="pill" style="background:#ffd60a;color:#000">🏆 ${s.prs} PR</span>` : ""}<span class="muted">${ICON.right.replace("<svg", '<svg width="18" height="18"')}</span></div>
+    h += `<button class="hs" style="width:100%;text-align:left;display:block" data-act="hist" data-id="${s.id}"><div class="hh"><div class="code" style="background:var(--acc);color:var(--acc-ink)">${s.day === "X" ? "+" : s.day}</div><div class="grow"><div style="font-weight:700;font-size:16px">${fmtDate(s.date)}</div><div class="small muted">${dayName(s.day)} · Week ${s.week}${s.mode === "amber" ? " · amber plan" : ""}${gymTag(s.gym, true)}</div></div>${s.prs ? `<span class="pill" style="background:#ffd60a;color:#000">🏆 ${s.prs} PR</span>` : ""}<span class="muted">${ICON.right.replace("<svg", '<svg width="18" height="18"')}</span></div>
       <div class="kv"><span><b class="num">${s.durationMin != null ? s.durationMin : "–"}</b> min</span><span><b class="num">${st.sets}</b> sets</span><span><b class="num">${st.volume.toLocaleString()}</b> lb volume</span></div>
       <div class="hl">${s.exercises.filter(e => doneSets(e).length).map(e => `<div>${esc(e.name)} <span class="muted">${esc(setsLine(doneSets(e), exById(e.id)))}</span></div>`).join("")}</div>${s.notes ? `<div class="small muted" style="margin-top:6px">“${esc(s.notes)}”</div>` : ""}</button>`;
   }
@@ -2247,7 +2323,20 @@ function act(a, t) {
     case "tab": S.ui.tab = v; save(); render(); window.scrollTo(0, 0); break;
     case "day": S.ui.day = v; save(); render(); break;
     case "settings": openSettings(); break;
-    case "gym": { if (gymMode() === v) break; pinLogged(); S.settings.gym = v; Object.keys(S.drafts).forEach(syncDraft); save(); render(); toast(v === "crossfit" ? "CrossFit gym: machine lifts swapped" : "Full gym: plan as written"); break; }
+    case "gym": {
+      if (gymMode() === v) break;
+      pinLogged();
+      S.settings.gym = v;
+      if (v === "home") {
+        const ids = homeWorkoutList().map(w => w.day || w.id);
+        if (!ids.includes(S.ui.day)) S.ui.day = ids[0] || "X";
+      } else if (isHomeDay(S.ui.day)) {
+        S.ui.day = nextDay();
+      }
+      Object.keys(S.drafts).forEach(syncDraft); save(); render();
+      toast(v === "crossfit" ? "CrossFit gym: machine lifts swapped" : v === "home" ? "Home gym: partner workouts" : "Full gym: plan as written");
+      break;
+    }
     case "unit": setUnit(day, id, v); syncDraft(day); save(); render(); toast(v === "kg" ? "Weights in kg for this lift" : "Weights in lb for this lift"); break;
     case "mode": S.drafts[day].mode = v; syncDraft(day); save(); render(); toast(v === "amber" ? "Amber plan: last set of each block dropped" : "Back to the plan as written"); break;
     case "start": { const d = S.drafts[day]; startClock(d); save(); render(); toast("Clock running · " + PROGRAM.sessionCapMin + " min cap"); break; }
