@@ -193,3 +193,10 @@ This uses `navigator.share` (the iOS share sheet) and falls back to the clipboar
 - When Home Gym is on, the A/B/C day strip is replaced by the home workouts from the private coach feed. Extra stays available. Sessions record `gym: "home"`, and Send to Coach / History add `· home gym`. Home days are off-rotation, so finishing one does not move the next A/B/C day.
 - Private `coach.json` may include `homeGym`: `{ "note": "...", "workouts": [ { "day": "H1", "name", "short", "focus", "totalMin", "desc", "note", "shortOnTime", "blocks" } ] }`. An array at `homeWorkouts` also works. Workout cards log like any other session (sets, Finish, Send to Coach). A slot may set `load` for a prescribed weight, which beats the gym coach target for that lift id.
 - The public demo `coach.json` is unchanged (no home workouts). Week/deload set caps and amber last-set drops are not applied to home workouts.
+
+## v1.6.4: visible Full Gym swap dropdowns
+
+- Every programmed lift on Day A/B/C (and CrossFit) now shows a visible **Swap lift** dropdown, not just an invisible tap target on the name. A swapped lift still logs under its own id and name (sets, reps, weight), and Send to Coach / History show that name.
+- Swap lists were added for the current back-friendly plan slots that previously had none: goblet squat, seated DB press, dead bug, side plank, McGill curl-up, and the easy walk, plus more JCC options (machines, cables, DBs) on the existing presses, rows and accessories.
+- Private `coach.json` may include `swapBlock` (an array of exercise ids hidden from the menu, except the lift already in the plan) and optional `swaps` maps that extend `PROGRAM.swaps`. Use `swapBlock` for temporary restrictions (for example no lunges, split squats, heavy hinges, or bent-over barbell rows).
+- Alternate targets stay on the usual progression: a lift with no log of its own shows **Find** (blank weight) and mentions the last log of the planned slot when there is one.

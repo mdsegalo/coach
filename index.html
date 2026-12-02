@@ -102,11 +102,13 @@ h2{font-size:20px;margin:0;font-weight:700;letter-spacing:-.01em}
 .dot.cf{background:var(--blue);box-shadow:0 0 10px var(--blue)}
 .btn.cfb{background:var(--blue);color:#00202c}
 .nmw{position:relative}
+.nmw.has{display:flex;flex-direction:column;align-items:stretch;gap:6px}
 .nmw.has .nm{display:inline-flex;align-items:center;gap:6px}
 .nmw .swp{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:7px;background:var(--card3);color:var(--dim);font-size:13px;flex:none}
 .nmw.lk .swp{opacity:.35}
-.swapsel{position:absolute;inset:-6px -4px;width:calc(100% + 8px);opacity:0;font-size:16px;-webkit-appearance:none;appearance:none;cursor:pointer}
-.swapsel:disabled{pointer-events:none}
+.swapsel{display:block;width:100%;min-height:44px;margin:0;padding:8px 12px;border-radius:12px;border:1px solid #5a5a62;background:var(--card3);color:var(--text);font:inherit;font-size:16px;font-weight:700;line-height:1.2;cursor:pointer;-webkit-appearance:menulist;appearance:auto}
+.swapsel:disabled{opacity:.55;pointer-events:none}
+.swaplab{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--dim)}
 .subfor{font-size:12px;color:#9fd8ee;margin-top:3px;display:flex;align-items:center;gap:4px}
 .subfor .pill{font-size:9.5px;padding:2px 5px}
 .useg{margin-left:auto;display:inline-flex;background:var(--card2);border-radius:10px;padding:3px;gap:2px;min-height:36px}
@@ -357,7 +359,7 @@ const COACH_DATA_FALLBACK = {
 /* ============================ storage ============================ */
 const LS_KEY = "mikecoach";
 const SCHEMA = 2;
-const APP_VERSION = "1.6.3";
+const APP_VERSION = "1.6.4";
 
 function seedState() {
   return {
@@ -744,7 +746,32 @@ function choiceFor(slot, d, day, date) {
   if (gymMode() === "crossfit" && (PROGRAM.crossfit || {})[slot.id]) return PROGRAM.crossfit[slot.id];
   return slot.id;
 }
-function swapOptions(slot) { return [slot.id].concat((PROGRAM.swaps || {})[slot.id] || []).concat((PROGRAM.crossfit || {})[slot.id] ? [PROGRAM.crossfit[slot.id]] : []).filter((x, i, a) => a.indexOf(x) === i); }
+function swapBlockSet() {
+  const base = PROGRAM.swapBlock || [];
+  const extra = (COACH && (COACH.swapBlock || COACH.blockedSwaps)) || [];
+  return new Set([].concat(base, extra));
+}
+function swapListFor(id) {
+  const prog = (PROGRAM.swaps && PROGRAM.swaps[id]) || [];
+  const coach = (COACH && COACH.swaps && COACH.swaps[id]) || [];
+  return prog.concat(coach);
+}
+function swapOptions(slot) {
+  const id = slot && slot.id;
+  if (!id) return [];
+  const raw = [id].concat(swapListFor(id));
+  const cf = (PROGRAM.crossfit || {})[id];
+  if (cf) raw.push(cf);
+  const block = swapBlockSet();
+  const out = []; const seen = new Set();
+  for (const x of raw) {
+    if (!x || seen.has(x)) continue;
+    if (x !== id && block.has(x)) continue;
+    seen.add(x);
+    out.push(x);
+  }
+  return out;
+}
 function rating() {
   const r = (COACH && COACH.readiness) || {};
   return { rating: r.rating || "unknown", stale: !r.date || r.date !== today(), r };
@@ -1289,13 +1316,13 @@ function exCard(day, d, b, ex, wk, nx) {
   const todayW = firstW != null ? firstW : tgt.w;
   const isKg = e.u === "kg";
   const ul = unitLabel(ex, isKg);
-  const slot = slotById(ex.slot) || ex;
+  const slot = Object.assign({}, slotById(ex.slot) || ex, { id: ex.slot || ex.id });
   const opts = swapOptions(slot);
   const usedElse = new Set(); for (const bb of planDay(day, d.date)) if (bb.kind !== "warmup") for (const it of bb.items) if (it.slot !== ex.slot) usedElse.add(it.id);
   const locked = e.sets.some(s => s.done) || (e.warm || []).some(w => w.done);
   const cfPick = (PROGRAM.crossfit || {})[slot.id];
   const optLabel = id => { const x = exById(id) || { name: id }; const g = (exById(id) || {}).gear; return x.name + (id === slot.id ? " (plan)" : "") + (id === cfPick ? " · CrossFit pick" : "") + (g ? " · needs " + g : ""); };
-  const swapSel = opts.length > 1 && !ex.added ? `<select class="swapsel" data-swap="${esc(slot.id)}" data-day="${day}" aria-label="Swap exercise" ${locked ? "disabled" : ""}>${opts.filter(id => id === ex.id || !usedElse.has(id)).map(id => `<option value="${esc(id)}" ${id === ex.id ? "selected" : ""}>${esc(optLabel(id))}</option>`).join("")}</select>` : "";
+  const swapSel = opts.length > 1 && !ex.added ? `<div class="swaplab">Swap lift</div><select class="swapsel" data-swap="${esc(slot.id)}" data-day="${day}" aria-label="Swap exercise" ${locked ? "disabled" : ""}>${opts.filter(id => id === ex.id || !usedElse.has(id)).map(id => `<option value="${esc(id)}" ${id === ex.id ? "selected" : ""}>${esc(optLabel(id))}</option>`).join("")}</select>` : "";
   const auto = ex.swapped && !(d.swap && d.swap[slot.id]);
   const isTime = ex.unit === "time";
   let h = `<article class="ex ${doneAll ? "done" : ""} ${doneAll && !open ? "closed" : ""} ${isCur ? "current" : ""}" id="ex-${ex.id}">
