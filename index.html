@@ -359,7 +359,7 @@ const COACH_DATA_FALLBACK = {
 /* ============================ storage ============================ */
 const LS_KEY = "mikecoach";
 const SCHEMA = 2;
-const APP_VERSION = "1.6.4";
+const APP_VERSION = "1.6.5";
 
 function seedState() {
   return {
@@ -585,7 +585,7 @@ function mergeVariant(slot, vid) {
   const base = Object.assign({}, slot, { slot: slot.id, gear: (PROGRAM.gear || {})[slot.id], kgDefault: slot.kgDefault != null ? slot.kgDefault : (PROGRAM.kgDefault || {})[slot.id], incKg: slot.incKg || (PROGRAM.incKg || {})[slot.id] });
   if (!vid || vid === slot.id) return base;
   const alt = (PROGRAM.alts || {})[vid] || coachEx(vid);
-  const v = alt ? Object.assign({ id: vid }, alt) : slotById(vid);
+  const v = alt ? Object.assign({ id: vid }, alt) : (slotById(vid) || (typeof xLookup === "function" ? xLookup(vid) : null));
   if (!v) return base;
   const out = Object.assign({}, base);
   for (const k of VKEYS) delete out[k];
@@ -1317,12 +1317,9 @@ function exCard(day, d, b, ex, wk, nx) {
   const isKg = e.u === "kg";
   const ul = unitLabel(ex, isKg);
   const slot = Object.assign({}, slotById(ex.slot) || ex, { id: ex.slot || ex.id });
-  const opts = swapOptions(slot);
   const usedElse = new Set(); for (const bb of planDay(day, d.date)) if (bb.kind !== "warmup") for (const it of bb.items) if (it.slot !== ex.slot) usedElse.add(it.id);
   const locked = e.sets.some(s => s.done) || (e.warm || []).some(w => w.done);
-  const cfPick = (PROGRAM.crossfit || {})[slot.id];
-  const optLabel = id => { const x = exById(id) || { name: id }; const g = (exById(id) || {}).gear; return x.name + (id === slot.id ? " (plan)" : "") + (id === cfPick ? " · CrossFit pick" : "") + (g ? " · needs " + g : ""); };
-  const swapSel = opts.length > 1 && !ex.added ? `<div class="swaplab">Swap lift</div><select class="swapsel" data-swap="${esc(slot.id)}" data-day="${day}" aria-label="Swap exercise" ${locked ? "disabled" : ""}>${opts.filter(id => id === ex.id || !usedElse.has(id)).map(id => `<option value="${esc(id)}" ${id === ex.id ? "selected" : ""}>${esc(optLabel(id))}</option>`).join("")}</select>` : "";
+  const swapSel = !ex.added ? swapSelectHtml(slot, ex, day, locked, usedElse) : "";
   const auto = ex.swapped && !(d.swap && d.swap[slot.id]);
   const isTime = ex.unit === "time";
   let h = `<article class="ex ${doneAll ? "done" : ""} ${doneAll && !open ? "closed" : ""} ${isCur ? "current" : ""}" id="ex-${ex.id}">
@@ -2162,6 +2159,118 @@ function removeExercise(day, id) {
   save();
 }
 
+
+/* ============================ SWAP ANY LIFT (v1.6.5) ============================
+   Suggested alternates stay in the visible dropdown. "All exercises…" opens a
+   searchable, category-grouped picker over the full library. "Custom…" lets him
+   type a name (saved to My exercises). Restricted lifts stay out of Suggested
+   but appear in All, labeled. The menu still locks after a set is logged. */
+const SWAP_CATS = [
+  ["back", "Back"], ["shoulders", "Shoulders"], ["chest", "Chest"], ["legs", "Legs"],
+  ["glutes", "Glutes / hamstrings"], ["arms", "Arms"], ["core", "Core"], ["cardio", "Cardio"],
+  ["bw", "Bodyweight"], ["kb", "Kettlebell"], ["oly", "Olympic / CrossFit"], ["custom", "My exercises"]
+];
+function swapSelectHtml(slot, ex, day, locked, usedElse) {
+  const suggested = swapOptions(slot).filter(id => id === ex.id || !usedElse.has(id));
+  const cfPick = (PROGRAM.crossfit || {})[slot.id];
+  const optLabel = id => {
+    const x = exById(id) || { name: id };
+    const g = x.gear;
+    return x.name + (id === slot.id ? " (plan)" : "") + (id === cfPick ? " · CrossFit pick" : "") + (g ? " · needs " + g : "");
+  };
+  const opts = suggested.map(id => `<option value="${esc(id)}" ${id === ex.id ? "selected" : ""}>${esc(optLabel(id))}</option>`).join("");
+  return `<div class="swaplab">Swap lift</div><select class="swapsel" data-swap="${esc(slot.id)}" data-day="${day}" data-cur="${esc(ex.id)}" aria-label="Swap exercise" ${locked ? "disabled" : ""}><optgroup label="Suggested">${opts}</optgroup><optgroup label="More"><option value="__all__">All exercises…</option><option value="__custom__">Custom…</option></optgroup></select>`;
+}
+function applySwap(day, slotId, toId) {
+  const d = getDraft(day);
+  if (!d) return false;
+  if (!exById(toId)) { toast("Unknown exercise"); return false; }
+  let cur = null;
+  const usedElse = new Set();
+  for (const b of planDay(day, d.date)) if (b.kind !== "warmup") for (const it of b.items) {
+    if (it.slot === slotId) cur = it;
+    else usedElse.add(it.id);
+  }
+  if (cur) {
+    const e = (d.ex && d.ex[cur.id]) || {};
+    if ((e.sets || []).some(s => s.done) || (e.warm || []).some(w => w.done)) {
+      toast("Can't swap after a set is logged");
+      return false;
+    }
+  }
+  if (usedElse.has(toId)) { toast(xName(toId) + " is already in this workout"); return false; }
+  d.swap = d.swap || {};
+  d.swap[slotId] = toId;
+  S.recentEx = [toId].concat((S.recentEx || []).filter(x => x !== toId)).slice(0, 15);
+  syncDraft(day);
+  save();
+  return true;
+}
+function swapCatChips() {
+  const cats = [["all", "All"]].concat(SWAP_CATS.filter(c => c[0] !== "custom" || Object.keys(S.customEx || {}).length));
+  return `<div class="chips xcats">${cats.map(([k, l]) => `<button class="chip ${k === "all" ? "on" : ""}" data-act="xcat" data-v="${k}">${esc(l.split(" / ")[0])}</button>`).join("")}</div>`;
+}
+function openSwapPicker(day, slotId) {
+  const d = getDraft(day);
+  let curName = xName(slotId), curId = slotId;
+  for (const b of planDay(day, d.date)) if (b.kind !== "warmup") for (const it of b.items) if (it.slot === slotId) { curName = it.name; curId = it.id; }
+  sheet(`<div class="xpk"><div class="row"><div class="grow"><h3>Swap lift</h3><div class="small muted">${esc(curName)} → any exercise</div></div><button class="chip" data-act="sheet-close">Close</button></div>
+    <input id="xq" class="xq" type="search" placeholder="Search ${XLIB.length} exercises…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" value="">
+    ${swapCatChips()}</div>
+    <div id="xlist"></div>`, { kind: "xswap", day, slot: slotId, cur: curId, q: "", cat: "all" });
+  renderSwapList();
+  setTimeout(() => { const i = $("#xq"); if (i && SHEET && SHEET.kind === "xswap" && !matchMedia("(hover:none)").matches) i.focus(); }, 60);
+}
+function openSwapCustom(day, slotId, name) {
+  const nm = String(name || "").trim().replace(/\s+/g, " ").slice(0, 60);
+  sheet(`<h3>Custom lift</h3><div class="small muted">Type a name. Saved to My exercises so you can find it next time.</div>
+    <label class="fld"><span>Name</span><input id="xc-name" value="${esc(nm)}" maxlength="60" autocomplete="off" placeholder="e.g. Band pull-apart"></label>
+    <div class="fld"><span>How do you log it?</span></div><div class="links" style="margin-top:6px">${XNEW_TYPES.map(([k, l]) => `<button class="chip ${k === xGuessType(nm || "lift") ? "on" : ""}" data-act="xc-type" data-v="${k}">${esc(l)}</button>`).join("")}</div>
+    <div class="btns"><button class="btn" data-act="xc-back" style="flex:.6">Back</button><button class="btn acc" data-act="xc-save">Use this lift</button></div>`, { kind: "xnew", day, slot: slotId, type: xGuessType(nm || "lift"), q: nm, swap: true });
+  setTimeout(() => { const i = $("#xc-name"); if (i) i.focus(); }, 60);
+}
+function renderSwapList() {
+  const X = SHEET; if (!X || X.kind !== "xswap") return;
+  const el = $("#xlist"); if (!el) return;
+  const inDay = xInToday(X.day);
+  const block = swapBlockSet();
+  const qq = String(X.q || "").trim();
+  const suggested = swapOptions({ id: X.slot }).filter(id => {
+    if (X.cat && X.cat !== "all" && xCat(id) !== X.cat) return false;
+    return xScore(id, qq) > 0;
+  });
+  const sugSet = new Set(suggested);
+  const groups = [];
+  if (suggested.length) groups.push({ cat: "suggested", label: "Suggested", ids: suggested });
+  const catList = SWAP_CATS.filter(([c]) => !X.cat || X.cat === "all" || X.cat === c);
+  const ids = xAllIds();
+  for (const [c, label] of catList) {
+    const scored = ids.filter(id => xCat(id) === c && !sugSet.has(id)).map(id => [id, xScore(id, qq)]).filter(x => x[1] > 0);
+    if (qq) scored.sort((a, b) => b[1] - a[1] || xName(a[0]).localeCompare(xName(b[0])));
+    else scored.sort((a, b) => xName(a[0]).localeCompare(xName(b[0])));
+    if (scored.length) groups.push({ cat: c, label, ids: scored.map(x => x[0]) });
+  }
+  const row = id => {
+    const isCur = id === X.cur;
+    const used = inDay.has(id) && !isCur;
+    const rest = block.has(id) && id !== X.slot;
+    const tag = [rest ? "restricted" : "", used ? "in this workout" : "", isCur ? "current" : ""].filter(Boolean).join(" · ");
+    const act = used ? "" : `data-act="xswap" data-id="${esc(id)}"`;
+    return `<button class="qa xrow ${used ? "in" : ""} ${isCur ? "in" : ""}" ${act} ${used ? "disabled" : ""} style="width:100%;text-align:left"><div class="grow"><div style="font-weight:650">${esc(xName(id))}</div>${tag ? `<div class="tiny muted">${esc(tag)}</div>` : ""}</div><span class="plus">${isCur || used ? "✓" : "⇄"}</span></button>`;
+  };
+  const q = qq;
+  const mk = `<button class="qa xrow xnew" data-act="xcustom" style="width:100%;text-align:left${groups.length ? ";margin-top:14px" : ""}"><div class="grow"><div style="font-weight:700">${q && !xExact(q) ? "Create custom: “" + esc(q) + "”" : "Custom…"}</div><div class="tiny muted">${q && !xExact(q) ? "Not in the list? Type a name and use it as this swap" : "Type a name for a lift that isn't in the library"}</div></div><span class="plus">+</span></button>`;
+  let h = "";
+  if (!groups.length) h += mk;
+  for (const g of groups) h += `<div class="sec xsec"><span class="k">${esc(g.label)}</span><span class="v">${g.ids.length}</span></div><div class="card xcard">${g.ids.map(row).join("")}</div>`;
+  if (groups.length) h += mk;
+  el.innerHTML = h;
+}
+function renderPickerList() {
+  if (SHEET && SHEET.kind === "xswap") return renderSwapList();
+  return renderExList();
+}
+
 /* ============================ PROGRESS (hand-rolled SVG charts) ============================ */
 function lineChart({ series, xmin, xmax, ymin, ymax, w = 340, h = 190, yfmt = v => Math.round(v), xlabels = [], hlines = [] }) {
   const L = 34, R = 8, T = 12, B = 22, W = w - L - R, H = h - T - B;
@@ -2377,12 +2486,13 @@ function act(a, t) {
     case "toggle-ex": S.ui.open[id] = !S.ui.open[id]; save(); render(); break;
     // v1.6 add exercise on the fly
     case "add-ex": openExPicker(day); break;
-    case "xcat": SHEET.cat = v; document.querySelectorAll('[data-act="xcat"]').forEach(b => b.classList.toggle("on", b.dataset.v === v)); renderExList(); { const l = $("#xlist"); if (l) $("#sheet").scrollTop = 0; } break;
+    case "xcat": SHEET.cat = v; document.querySelectorAll('[data-act="xcat"]').forEach(b => b.classList.toggle("on", b.dataset.v === v)); renderPickerList(); { const l = $("#xlist"); if (l) $("#sheet").scrollTop = 0; } break;
     case "xadd": { const dd = SHEET.day; if (addExercise(dd, id)) { closeSheet(); S.ui.day = dd; render(); haptic(); toast("Added " + xName(id)); setTimeout(() => { const el = document.getElementById("ex-" + id); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); } break; }
-    case "xcustom": openXCustom(SHEET.q); break;
+    case "xcustom": if (SHEET && SHEET.kind === "xswap") openSwapCustom(SHEET.day, SHEET.slot, SHEET.q); else openXCustom(SHEET.q); break;
+    case "xswap": { const dd = SHEET.day, sl = SHEET.slot; if (applySwap(dd, sl, id)) { closeSheet(); S.ui.day = dd; render(); haptic(); toast("Swapped to " + xName(id)); setTimeout(() => { const el = document.getElementById("ex-" + id); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); } break; }
     case "xc-type": SHEET.type = v; document.querySelectorAll('[data-act="xc-type"]').forEach(b => b.classList.toggle("on", b.dataset.v === v)); break;
-    case "xc-back": { const dd = SHEET.day, q = SHEET.q; openExPicker(dd); SHEET.q = q; const inp = $("#xq"); if (inp) inp.value = q; renderExList(); break; }
-    case "xc-save": { const dd = SHEET.day; const nm = (($("#xc-name") || {}).value || SHEET.q || "").trim(); if (!nm) { toast("Type a name"); break; } const nid = xCreateCustom(nm, SHEET.type); if (nid && addExercise(dd, nid)) { closeSheet(); S.ui.day = dd; render(); toast("Added " + xName(nid)); setTimeout(() => { const el = document.getElementById("ex-" + nid); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); } break; }
+    case "xc-back": { const dd = SHEET.day, q = SHEET.q, sl = SHEET.slot, isSwap = SHEET.swap; if (isSwap) { openSwapPicker(dd, sl); if (q) { SHEET.q = q; const inp = $("#xq"); if (inp) inp.value = q; renderSwapList(); } } else { openExPicker(dd); SHEET.q = q; const inp = $("#xq"); if (inp) inp.value = q; renderExList(); } break; }
+    case "xc-save": { const dd = SHEET.day; const nm = (($("#xc-name") || {}).value || SHEET.q || "").trim(); if (!nm) { toast("Type a name"); break; } const nid = xCreateCustom(nm, SHEET.type); if (!nid) break; if (SHEET.swap) { if (applySwap(dd, SHEET.slot, nid)) { closeSheet(); S.ui.day = dd; render(); toast("Swapped to " + xName(nid)); setTimeout(() => { const el = document.getElementById("ex-" + nid); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); } } else if (addExercise(dd, nid)) { closeSheet(); S.ui.day = dd; render(); toast("Added " + xName(nid)); setTimeout(() => { const el = document.getElementById("ex-" + nid); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); } break; }
     case "rm-ex": { const e = S.drafts[day] && S.drafts[day].ex[id]; if (e && e.sets.some(s => s.done) && !confirm("Remove " + (e.name || "this exercise") + " and its logged sets?")) break; removeExercise(day, id); render(); toast("Removed"); break; }
     case "rest-add": if (S.rest) { S.rest.endAt = Math.max(S.rest.endAt, Date.now()) + 15000; S.rest.total += 15; S.rest.fired = false; save(); renderRest(); } break;
     case "rest-skip": S.rest = null; save(); renderRest(); break;
@@ -2471,16 +2581,19 @@ document.addEventListener("change", ev => {
   const sw = ev.target.dataset && ev.target.dataset.swap;
   if (sw) {
     const day = ev.target.dataset.day || S.ui.day; const d = S.drafts[day]; if (!d) return;
-    d.swap = d.swap || {}; d.swap[sw] = ev.target.value;
-    syncDraft(day); save(); render();
-    const x = exById(ev.target.value); toast("Swapped to " + (x ? x.name : ev.target.value));
+    const val = ev.target.value;
+    const cur = ev.target.dataset.cur || (d.swap && d.swap[sw]) || sw;
+    if (val === "__all__") { ev.target.value = cur; openSwapPicker(day, sw); return; }
+    if (val === "__custom__") { ev.target.value = cur; openSwapCustom(day, sw, ""); return; }
+    if (applySwap(day, sw, val)) { render(); const x = exById(val); toast("Swapped to " + (x ? x.name : val)); }
+    else render();
   }
 });
 document.addEventListener("input", ev => {
   const el = ev.target;
   if (el.dataset && el.dataset.mach) { const m = S.machine[el.dataset.mach] = S.machine[el.dataset.mach] || {}; m[el.dataset.f] = el.value; save(); }
   if (el.id === "fin-notes" && S.drafts[S.ui.day]) { S.drafts[S.ui.day].notes = el.value; save(); }
-  if (el.id === "xq" && SHEET && SHEET.kind === "xpick") { SHEET.q = el.value; renderExList(); }
+  if (el.id === "xq" && SHEET && (SHEET.kind === "xpick" || SHEET.kind === "xswap")) { SHEET.q = el.value; renderPickerList(); }
   if (el.dataset && el.dataset.scanm && SHEET && SHEET.kind === "scanc") { SHEET.m[el.dataset.scanm] = el.value.trim() === "" ? null : parseFloat(el.value); scanTotalsOnly(); }
   if (el.id === "scan-grams" && SHEET && SHEET.kind === "scanc") { SHEET.grams = parseFloat(el.value) || 0; scanTotalsOnly(); }
 });

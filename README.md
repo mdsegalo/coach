@@ -200,3 +200,9 @@ This uses `navigator.share` (the iOS share sheet) and falls back to the clipboar
 - Swap lists were added for the current back-friendly plan slots that previously had none: goblet squat, seated DB press, dead bug, side plank, McGill curl-up, and the easy walk, plus more JCC options (machines, cables, DBs) on the existing presses, rows and accessories.
 - Private `coach.json` may include `swapBlock` (an array of exercise ids hidden from the menu, except the lift already in the plan) and optional `swaps` maps that extend `PROGRAM.swaps`. Use `swapBlock` for temporary restrictions (for example no lunges, split squats, heavy hinges, or bent-over barbell rows).
 - Alternate targets stay on the usual progression: a lift with no log of its own shows **Find** (blank weight) and mentions the last log of the planned slot when there is one.
+
+## v1.6.5: swap any lift
+
+- The **Swap lift** menu on every programmed card (Full Gym, CrossFit, and Home Gym) can switch that slot to **any** exercise in the app library, not just related alternates. Suggested alternates stay at the top of the dropdown. **All exercises…** opens a searchable picker grouped by category (back, shoulders, chest, legs, arms, core, cardio, and the rest of the library). **Custom…** lets you type a name; it's saved to My exercises.
+- Restricted lifts (for example lunges, split squats, heavy hinges) stay out of Suggested when they're in `swapBlock`, but they still appear in All exercises, labeled **restricted**.
+- The menu still locks on a lift after a set is logged. Unstarted lifts stay swappable, so you can change the rest of the session (for example swap a chest lift to a lat pulldown or shoulder press when your back is angry).
